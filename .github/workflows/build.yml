@@ -12,7 +12,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Build for iPhone
         run: |
           app=Payload/Eyeline.app; mkdir -p $app
@@ -26,7 +26,7 @@ jobs:
           xcrun -sdk iphonesimulator swiftc -swift-version 5 -parse-as-library -target arm64-apple-ios17.0-simulator ios/App.swift -o $app/Eyeline
           cp ios/Info.plist $app/; plutil -replace CFBundleSupportedPlatforms -json '["iPhoneSimulator"]' $app/Info.plist
           codesign -s - $app
-          id=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][-1].udid')
+          id=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone") and (contains("Duo") | not))][-1].udid')
           xcrun simctl bootstatus $id -b
           xcrun simctl install $id $app
           xcrun simctl launch $id app.eyeline.prompter --play
