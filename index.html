@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#111210">
+<title>Eyeline</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<style>
+:root{--ink:#f5f3ec;--dim:#a9a69c;--bg:#111210;--panel:#1d1f1b;--cue:#ffc53d;--rec:#d92d20;color-scheme:dark}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:17px/1.4 -apple-system,system-ui,sans-serif;overflow:hidden;overscroll-behavior:none}
+button,select,textarea{font-family:inherit;color:var(--ink);background:var(--panel);border:0}
+button{font-size:16px;font-weight:600;border-radius:12px;min-height:48px;padding:0 16px;touch-action:manipulation}
+button:disabled{opacity:.35}
+:focus-visible{outline:3px solid var(--cue);outline-offset:2px}
+.primary{background:var(--cue);color:#1b1500}
+#write,#takes{position:fixed;inset:0;display:flex;flex-direction:column;gap:14px;padding:calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 16px)}
+#takes{background:var(--bg);z-index:5}
+h1{font-size:28px;line-height:1.1;margin:0}
+.row{display:flex;gap:10px;align-items:center;justify-content:space-between}
+textarea{flex:1;width:100%;resize:none;border-radius:14px;padding:16px;font-size:19px;line-height:1.5}
+#count{color:var(--dim);font-size:15px}
+#cam{position:fixed;inset:0;background:#000}
+#view{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#view.front{transform:scaleX(-1)}
+#prompt{position:absolute;top:0;left:0;right:0;height:44%;padding-top:calc(env(safe-area-inset-top) + 4px);background:linear-gradient(#000d 70%,#0000);touch-action:none}
+#window{position:relative;height:100%;overflow:hidden;-webkit-mask-image:linear-gradient(#000 60%,transparent 95%);mask-image:linear-gradient(#000 60%,transparent 95%)}
+#window.mirror{transform:scaleX(-1)}
+#text{position:relative;padding:0 22px;font-weight:600;line-height:1.3;text-align:center;white-space:pre-wrap;overflow-wrap:break-word;will-change:transform;user-select:none;-webkit-user-select:none}
+#text .said{opacity:.4}
+#big{position:absolute;inset:0;display:grid;place-items:center;font-size:140px;font-weight:700;pointer-events:none}
+#status{position:absolute;top:46%;left:16px;right:16px;display:flex;justify-content:center;pointer-events:none}
+#status span{background:#000a;border-radius:9px;padding:5px 11px;font-variant-numeric:tabular-nums;font-size:15px}
+#status.rec span{background:var(--rec);color:#fff}
+#status.voice span{box-shadow:0 0 0 3px var(--cue)}
+#bar{position:absolute;left:0;right:0;bottom:0;padding:14px 16px calc(env(safe-area-inset-bottom) + 14px);background:#111210e6;border-radius:20px 20px 0 0}
+#main{display:grid;grid-template-columns:1fr 1fr 76px 1fr 1fr;gap:6px;align-items:center}
+#main button:not(#rec){background:none;padding:0;font-size:14px}
+#rec{width:76px;height:76px;border-radius:50%;padding:0;background:none;border:4px solid var(--ink);display:grid;place-items:center}
+#rec i{width:56px;height:56px;border-radius:50%;background:var(--rec);transition:.15s}
+#rec.on i{width:28px;height:28px;border-radius:7px}
+#settings{display:grid;gap:12px;padding-bottom:14px;margin-bottom:12px;border-bottom:1px solid #fff2}
+#settings label{display:grid;grid-template-columns:104px 1fr;align-items:center;gap:10px;min-height:36px;font-size:15px}
+input[type=range]{width:100%;accent-color:var(--cue)}
+input[type=checkbox]{width:26px;height:26px;accent-color:var(--cue)}
+select{font-size:16px;min-height:44px;border-radius:10px;padding:0 10px;width:100%}
+#list{flex:1;overflow:auto;display:grid;gap:18px;align-content:start}
+#list video{width:100%;max-height:52vh;background:#000;border-radius:14px}
+#list p{margin:0 0 8px;color:var(--dim)}
+#list .row{margin-top:8px}
+#list .row .primary{flex:1}
+#toast{position:fixed;left:16px;right:16px;top:52%;z-index:9;background:var(--ink);color:#1b1a16;border-radius:12px;padding:13px 16px;font-size:16px}
+@media (orientation:landscape){#prompt{height:52%}#status{top:54%}#settings{grid-template-columns:1fr 1fr}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main id="write">
+  <div class="row"><h1>Your script</h1><button id="openTakes">Takes</button></div>
+  <textarea id="script" aria-label="Your script" placeholder="Paste or type what you want to say"></textarea>
+  <div class="row"><span id="count"></span><button class="primary" id="open">Open camera</button></div>
+</main>
+
+<section id="cam" hidden aria-label="Camera">
+  <video id="view" autoplay playsinline muted></video>
+  <div id="prompt"><div id="window"><div id="text"></div></div></div>
+  <div id="big" aria-live="assertive"></div>
+  <div id="status"><span>Ready</span></div>
+  <div id="bar">
+    <div id="settings" hidden>
+      <label>Scrolling<select id="mode">
+        <option value="voice">When I'm talking</option>
+        <option value="words">Follow my words (beta)</option>
+        <option value="steady">Steady pace</option>
+      </select></label>
+      <label>Speed<input id="wpm" type="range" min="60" max="240" step="5"></label>
+      <label>Text size<input id="size" type="range" min="20" max="60"></label>
+      <label>Mic pickup<input id="sens" type="range" min="1" max="10"></label>
+      <label>Mirror text<input id="mirror" type="checkbox"></label>
+    </div>
+    <div id="main">
+      <button id="back">Script</button>
+      <button id="practice">Practice</button>
+      <button id="rec" aria-label="Start recording"><i></i></button>
+      <button id="flip">Flip</button>
+      <button id="gear" aria-expanded="false">Adjust</button>
+    </div>
+  </div>
+</section>
+
+<section id="takes" hidden aria-label="Takes">
+  <div class="row"><h1>Takes</h1><button id="closeTakes">Done</button></div>
+  <div id="list"></div>
+</section>
+<div id="toast" role="status" hidden></div>
+
+<script type="module">
+import { follow, norm, voiceDetector } from './follow.js';
+const $ = id => document.getElementById(id);
+
+// ---- saved settings ----
+const saved = { script: '', mode: 'voice', wpm: '140', size: '32', sens: '6', mirror: false, facing: 'user' };
+try { Object.assign(saved, JSON.parse(localStorage.eyeline || '{}')); } catch {}
+const save = () => { try { localStorage.eyeline = JSON.stringify(saved); } catch { toast('Storage is full, so your script was not saved.'); } };
+
+let toastTimer;
+function toast(msg) {
+  $('toast').textContent = msg; $('toast').hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 5000);
+}
+
+// ---- script ----
+let spans = [], words = [], pos = 0, offset = 0;
+function countWords() {
+  const n = (saved.script.match(/\S+/g) || []).length, s = Math.round(n / saved.wpm * 60);
+  $('count').textContent = n ? `${n} words, about ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '';
+  $('open').disabled = !n;
+}
+function layout() {
+  $('text').textContent = ''; spans = [];
+  for (const part of saved.script.trim().split(/(\s+)/)) {
+    if (!part.trim()) { $('text').append(part); continue; }
+    const s = document.createElement('span'); s.textContent = part; $('text').append(s); spans.push(s);
+  }
+  words = spans.map(s => norm(s.textContent));
+  look(); rewind();
+}
+function look() {
+  $('text').style.fontSize = saved.size + 'px';
+  $('window').classList.toggle('mirror', saved.mirror);
+}
+const lineH = () => saved.size * 1.3;
+const maxOffset = () => Math.max(0, $('text').offsetHeight - lineH());
+function setPos(p) { pos = p; spans.forEach((s, i) => s.classList.toggle('said', saved.mode === 'words' && i < p)); }
+function posFromOffset() { const i = spans.findIndex(s => s.offsetTop >= offset - lineH() / 2); setPos(i < 0 ? spans.length : i); }
+function draw() { $('text').style.transform = `translateY(${-offset}px)`; }
+function rewind() { offset = 0; setPos(0); draw(); }
+
+// ---- camera and mic ----
+let stream, audio, analyser, samples, detect, opening = false;
+function closeCamera() { stream?.getTracks().forEach(t => t.stop()); stream = null; audio?.close(); audio = null; }
+async function openCamera() {
+  if (opening) return;
+  opening = true; closeCamera();
+  audio = new (window.AudioContext || window.webkitAudioContext)(); // made during the tap, or iOS keeps it asleep
+  audio.resume();
+  try {
+    if (!navigator.mediaDevices) throw new Error('insecure');
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: saved.facing, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } },
+      audio: { echoCancellation: false }
+    });
+    if ($('cam').hidden) return closeCamera();
+    $('view').srcObject = stream;
+    $('view').classList.toggle('front', saved.facing === 'user');
+    analyser = audio.createAnalyser(); analyser.fftSize = 1024;
+    audio.createMediaStreamSource(stream).connect(analyser);
+    samples = new Float32Array(analyser.fftSize); detect = voiceDetector();
+    stream.getAudioTracks()[0].onmute = () => {
+      if (recognizer) stopWords('Word following cut off the mic, so I switched to "When I\'m talking". Check this take\'s sound.');
+      else if (recorder) toast('Your mic was interrupted. Check this take\'s sound.');
+    };
+  } catch (e) {
+    closeCamera(); showWrite();
+    toast(e.name === 'NotAllowedError' ? 'Camera or mic is blocked. Allow both for this site, then try again.'
+      : e.message === 'insecure' ? 'The camera needs a secure (https) link.' : 'Could not open the camera: ' + e.message);
+  } finally { opening = false; }
+}
+
+// ---- follow my words ----
+let recognizer = null, lastHeard = 0;
+function startWords() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) return stopWords('This browser can\'t follow words, so I switched to "When I\'m talking".');
+  const r = recognizer = new SR();
+  r.continuous = r.interimResults = true; r.lang = navigator.language;
+  let tail = ''; lastHeard = performance.now();
+  r.onresult = e => {
+    if (recognizer !== r) return;
+    lastHeard = performance.now();
+    const heard = [...e.results].slice(-3).map(x => x[0].transcript).join(' ').split(/\s+/).map(norm).filter(Boolean).slice(-6);
+    if (heard.join(' ') === tail) return;
+    tail = heard.join(' '); setPos(follow(words, pos, heard));
+  };
+  r.onerror = e => { if (recognizer === r && !['no-speech', 'aborted'].includes(e.error)) stopWords('Word following isn\'t available here, so I switched to "When I\'m talking".'); };
+  r.onend = () => { if (recognizer === r) setTimeout(() => { if (recognizer === r) try { r.start(); } catch {} }, 250); };
+  try { r.start(); } catch { stopWords('Word following didn\'t start, so I switched to "When I\'m talking".'); }
+}
+function stopWords(reason) {
+  const r = recognizer; recognizer = null; try { r?.abort(); } catch {}
+  if (reason) { saved.mode = $('mode').value = 'voice'; save(); setPos(pos); toast(reason); }
+}
+
+// ---- scrolling ----
+let running = false, startedAt = 0, prev = 0, speechFor = 0;
+function run(on) {
+  running = on; speechFor = 0;
+  if (on) { startedAt = performance.now(); posFromOffset(); if (saved.mode === 'words') startWords(); } else stopWords();
+}
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(.1, (now - prev) / 1000); prev = now;
+  if (!analyser || !stream) return;
+  analyser.getFloatTimeDomainData(samples);
+  let sum = 0; for (const x of samples) sum += x * x;
+  const talking = detect(Math.sqrt(sum / samples.length), now / 1000, dt, 6.5 - saved.sens * .5);
+  $('status').classList.toggle('voice', talking);
+  if (!running) return;
+  const s = Math.max(0, Math.floor((now - startedAt) / 1000));
+  $('status').firstElementChild.textContent = `${recorder ? '' : 'Practice '}${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  if (dragging) return;
+  if (saved.mode === 'words') {
+    const target = pos < spans.length ? spans[pos].offsetTop : maxOffset();
+    offset += (target - offset) * Math.min(1, dt * 4);
+    if (talking) speechFor += dt;
+    if (now - lastHeard < 500) speechFor = 0;
+    if (speechFor > 8) stopWords('I can hear you but can\'t make out the words, so I switched to "When I\'m talking".');
+  } else if (saved.mode === 'steady' || talking) {
+    offset += $('text').offsetHeight / spans.length * saved.wpm / 60 * dt;
+  }
+  offset = Math.min(offset, maxOffset()); draw();
+}
+requestAnimationFrame(frame);
+
+let dragging = false, dragY = 0;
+$('prompt').onpointerdown = e => { dragging = true; dragY = e.clientY; $('prompt').setPointerCapture(e.pointerId); };
+$('prompt').onpointermove = e => { if (!dragging) return; offset = Math.min(maxOffset(), Math.max(0, offset + dragY - e.clientY)); dragY = e.clientY; draw(); };
+$('prompt').onpointerup = $('prompt').onpointercancel = () => { if (dragging) { dragging = false; posFromOffset(); } };
+
+// ---- recording ----
+let recorder = null, counting = null, wake;
+const keepAwake = async () => { try { wake = await navigator.wakeLock?.request('screen'); } catch {} };
+function buttons() {
+  const busy = !!(recorder || counting);
+  $('rec').classList.toggle('on', busy); $('rec').setAttribute('aria-label', busy ? 'Stop recording' : 'Start recording');
+  $('status').classList.toggle('rec', !!recorder);
+  for (const id of ['back', 'flip', 'practice']) $(id).disabled = busy;
+  $('practice').textContent = running && !recorder ? 'Stop' : 'Practice';
+  if (!running) $('status').firstElementChild.textContent = 'Ready';
+}
+function cancelCount() { clearInterval(counting); counting = null; $('big').textContent = ''; buttons(); }
+// shortcut: a take is held in memory until you stop (about 75 MB a minute), stream it to disk if long takes fail
+function record() {
+  if (!stream) return;
+  const chunks = [];
+  let r;
+  try {
+    const type = ['video/mp4', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t));
+    r = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 10e6 }); r.start();
+  } catch (e) { return toast('Recording did not start: ' + e.message); }
+  recorder = r;
+  r.ondataavailable = e => e.data.size && chunks.push(e.data);
+  r.onstop = async () => {
+    recorder = null; run(false); rewind(); buttons();
+    const blob = new Blob(chunks, { type: r.mimeType.split(';')[0] });
+    if (blob.size) { await addTake(blob); showTakes(); } else toast('That take came out empty. Please record it again.');
+    if (document.hidden) closeCamera();
+  };
+  run(true); buttons();
+}
+$('rec').onclick = () => {
+  if (recorder) return recorder.state !== 'inactive' && recorder.stop();
+  if (counting) return cancelCount();
+  if (!stream) return;
+  audio.resume(); run(false); rewind(); openSettings(false);
+  let n = 3; $('big').textContent = n;
+  counting = setInterval(() => { if (--n) $('big').textContent = n; else { cancelCount(); record(); } }, 1000);
+  buttons();
+};
+$('practice').onclick = () => { audio?.resume(); if (!running) rewind(); run(!running); buttons(); };
+
+// ---- takes, kept on this phone until deleted ----
+const db = new Promise((ok, no) => {
+  const q = indexedDB.open('eyeline', 1);
+  q.onupgradeneeded = () => q.result.createObjectStore('takes', { keyPath: 'id' });
+  q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error);
+});
+db.catch(() => {});
+async function store(mode, fn) {
+  const t = (await db).transaction('takes', mode), q = fn(t.objectStore('takes'));
+  return new Promise((ok, no) => { t.oncomplete = () => ok(q.result); t.onabort = t.onerror = () => no(t.error); });
+}
+let unsaved = [], urls = [];
+async function addTake(blob) {
+  const take = { id: Date.now(), blob };
+  try { await store('readwrite', s => s.add(take)); navigator.storage?.persist?.(); }
+  catch { unsaved.push(take); toast('No room to keep this take in the app. Save it to your phone now.'); }
+}
+async function showTakes() {
+  let kept = [];
+  try { kept = await store('readonly', s => s.getAll()); } catch { toast('Could not read your earlier takes.'); }
+  urls.forEach(u => URL.revokeObjectURL(u)); urls = [];
+  const all = [...kept, ...unsaved].sort((a, b) => b.id - a.id);
+  $('list').textContent = all.length ? '' : 'Nothing recorded yet.';
+  for (const t of all) {
+    const url = URL.createObjectURL(t.blob); urls.push(url);
+    const name = `take-${new Date(t.id).toISOString().slice(0, 19).replace(/[:T]/g, '-')}.${t.blob.type.includes('webm') ? 'webm' : 'mp4'}`;
+    const box = document.createElement('article');
+    box.innerHTML = '<p></p><video controls playsinline preload="metadata"></video><div class="row"><button class="primary">Save to phone</button><button>Delete</button></div>';
+    box.querySelector('p').textContent = `${new Date(t.id).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}, ${(t.blob.size / 1e6).toFixed(1)} MB`;
+    box.querySelector('video').src = url;
+    const [keep, del] = box.querySelectorAll('button');
+    keep.onclick = async () => {
+      const file = new File([t.blob], name, { type: t.blob.type });
+      if (navigator.canShare?.({ files: [file] })) {
+        try { await navigator.share({ files: [file] }); } catch (e) { if (e.name !== 'AbortError') toast('Could not save: ' + e.message); }
+      } else Object.assign(document.createElement('a'), { href: url, download: name }).click();
+    };
+    del.onclick = async () => {
+      if (!confirm('Delete this take? This can\'t be undone.')) return;
+      if (unsaved.includes(t)) unsaved = unsaved.filter(x => x !== t);
+      else try { await store('readwrite', s => s.delete(t.id)); } catch { return toast('Could not delete that take.'); }
+      showTakes();
+    };
+    $('list').append(box);
+  }
+  $('takes').hidden = false;
+}
+
+// ---- screens ----
+function showWrite() { cancelCount(); run(false); buttons(); $('cam').hidden = true; $('write').hidden = false; wake?.release(); }
+$('open').onclick = () => { $('script').blur(); $('write').hidden = true; $('cam').hidden = false; layout(); openCamera(); keepAwake(); };
+$('back').onclick = () => { showWrite(); closeCamera(); };
+$('flip').onclick = () => { run(false); buttons(); saved.facing = saved.facing === 'user' ? 'environment' : 'user'; save(); openCamera(); };
+$('openTakes').onclick = showTakes;
+$('closeTakes').onclick = () => { $('list').textContent = ''; $('takes').hidden = true; };
+const openSettings = on => { $('settings').hidden = !on; $('gear').setAttribute('aria-expanded', on); };
+$('gear').onclick = () => openSettings($('settings').hidden);
+
+$('script').value = saved.script;
+$('script').oninput = e => { saved.script = e.target.value; save(); countWords(); };
+for (const id of ['wpm', 'size', 'sens', 'mode']) {
+  $(id).value = saved[id];
+  $(id).oninput = e => {
+    saved[id] = e.target.value; save();
+    if (id === 'size') { posFromOffset(); look(); offset = pos < spans.length ? spans[pos].offsetTop : maxOffset(); draw(); }
+    if (id === 'mode') { stopWords(); posFromOffset(); if (running && saved.mode === 'words') startWords(); }
+    if (id === 'wpm') countWords();
+  };
+}
+$('mirror').checked = saved.mirror;
+$('mirror').onchange = e => { saved.mirror = e.target.checked; save(); look(); };
+countWords();
+
+// Leaving the app stops the take so it's kept, instead of losing it.
+document.addEventListener('visibilitychange', () => {
+  if ($('cam').hidden) return;
+  if (document.hidden) {
+    cancelCount();
+    if (recorder && recorder.state !== 'inactive') recorder.stop(); else { run(false); buttons(); if (!opening) closeCamera(); }
+  } else { if (!stream) openCamera(); keepAwake(); }
+});
+</script>
+</body>
+</html>
