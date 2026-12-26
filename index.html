@@ -20,8 +20,12 @@ button{font-size:16px;font-weight:600;border-radius:12px;min-height:48px;padding
 button:disabled{opacity:.35}
 :focus-visible{outline:3px solid var(--cue);outline-offset:2px}
 .primary{background:var(--cue);color:#1b1500}
-#write,#takes{position:fixed;inset:0;display:flex;flex-direction:column;gap:14px;padding:calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 16px)}
-#takes{background:var(--bg);z-index:5}
+#write,#takes,#float{position:fixed;inset:0;display:flex;flex-direction:column;gap:14px;padding:calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 16px)}
+#takes,#float{background:var(--bg);z-index:5}
+#float{overflow:auto}
+#float video{width:100%;aspect-ratio:16/9;background:#000;border-radius:14px}
+#float ol{margin:0;padding-left:24px;display:grid;gap:8px}
+#float p{margin:0;color:var(--dim)}
 h1{font-size:28px;line-height:1.1;margin:0}
 .row{display:flex;gap:10px;align-items:center;justify-content:space-between}
 textarea{flex:1;width:100%;resize:none;border-radius:14px;padding:16px;font-size:19px;line-height:1.5}
@@ -64,7 +68,8 @@ select{font-size:16px;min-height:44px;border-radius:10px;padding:0 10px;width:10
 <main id="write">
   <div class="row"><h1>Your script</h1><button id="openTakes">Takes</button></div>
   <textarea id="script" aria-label="Your script" placeholder="Paste or type what you want to say"></textarea>
-  <div class="row"><span id="count"></span><button class="primary" id="open">Open camera</button></div>
+  <div class="row"><span id="count"></span></div>
+  <div class="row"><button id="openFloat" style="flex:1">Float over Camera</button><button class="primary" id="open" style="flex:1">Record here</button></div>
 </main>
 
 <section id="cam" hidden aria-label="Camera">
@@ -98,10 +103,25 @@ select{font-size:16px;min-height:44px;border-radius:10px;padding:0 10px;width:10
   <div class="row"><h1>Takes</h1><button id="closeTakes">Done</button></div>
   <div id="list"></div>
 </section>
+<section id="float" hidden aria-label="Float over Camera">
+  <div class="row"><h1>Float over Camera</h1><button id="closeFloat">Done</button></div>
+  <video id="floatVideo" muted playsinline controls></video>
+  <button class="primary" id="startFloat" disabled>Preparing</button>
+  <ol>
+    <li>Tap Start floating. Your script pops into a small window.</li>
+    <li>Go to your home screen and open Camera.</li>
+    <li>Drag the window up by the lens. Pinch it to resize.</li>
+    <li>Press record. The script starts after a 10-second countdown.</li>
+  </ol>
+  <p>Tap the window to pause it or jump back. It scrolls at your set speed, because it can't hear you while Camera is open.</p>
+  <label class="row">Speed<input id="floatWpm" type="range" min="60" max="240" step="5"></label>
+  <label class="row">Text size<input id="floatSize" type="range" min="20" max="60"></label>
+</section>
 <div id="toast" role="status" hidden></div>
 
 <script type="module">
 import { follow, norm, voiceDetector } from './follow.js';
+import { scriptVideo } from './float.js';
 const $ = id => document.getElementById(id);
 
 // ---- saved settings ----
@@ -120,7 +140,7 @@ let spans = [], words = [], pos = 0, offset = 0;
 function countWords() {
   const n = (saved.script.match(/\S+/g) || []).length, s = Math.round(n / saved.wpm * 60);
   $('count').textContent = n ? `${n} words, about ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '';
-  $('open').disabled = !n;
+  $('open').disabled = $('openFloat').disabled = !n;
 }
 function layout() {
   $('text').textContent = ''; spans = [];
@@ -322,6 +342,42 @@ async function showTakes() {
   }
   $('takes').hidden = false;
 }
+
+// ---- float over other apps ----
+let floatJob = 0, floatUrl;
+async function prepareFloat() {
+  const job = ++floatJob, v = $('floatVideo'), b = $('startFloat');
+  b.disabled = true; b.textContent = 'Preparing'; v.pause();
+  try {
+    if (!window.VideoEncoder) throw new Error('this browser is too old');
+    const blob = await scriptVideo({ script: saved.script, wpm: +saved.wpm, size: +saved.size, mirror: saved.mirror },
+      p => { if (job === floatJob) b.textContent = `Preparing ${Math.round(p * 100)}%`; }, () => job !== floatJob);
+    if (!blob || job !== floatJob) return;
+    if (floatUrl) URL.revokeObjectURL(floatUrl);
+    v.src = floatUrl = URL.createObjectURL(blob); v.load();
+    b.disabled = false; b.textContent = 'Start floating';
+  } catch (e) { if (job === floatJob) { b.textContent = 'Not available'; toast('Could not prepare the floating script: ' + e.message); } }
+}
+$('openFloat').onclick = () => {
+  $('script').blur();
+  // iOS does not allow floating video from a home screen web app (WebKit bug 303885)
+  if (navigator.standalone) return toast('Floating only works in Safari. Open this same link in Safari and paste your script there.');
+  $('floatWpm').value = saved.wpm; $('floatSize').value = saved.size;
+  $('float').hidden = false; prepareFloat();
+};
+$('startFloat').onclick = async () => {
+  const v = $('floatVideo');
+  try {
+    v.currentTime = 0;
+    const playing = v.play(); // both calls must happen inside the tap
+    if (v.requestPictureInPicture) await v.requestPictureInPicture();
+    else if (v.webkitSupportsPresentationMode?.('picture-in-picture')) v.webkitSetPresentationMode('picture-in-picture');
+    else throw new Error('not supported here');
+    await playing;
+  } catch (e) { toast('The window did not float (' + e.message + '). Try the small window button on the video itself.'); }
+};
+$('closeFloat').onclick = () => { floatJob++; $('floatVideo').pause(); document.exitPictureInPicture?.().catch(() => {}); $('float').hidden = true; };
+for (const [a, b] of [['floatWpm', 'wpm'], ['floatSize', 'size']]) $(a).onchange = e => { $(b).value = e.target.value; $(b).oninput({ target: $(b) }); prepareFloat(); };
 
 // ---- screens ----
 function showWrite() { cancelCount(); run(false); buttons(); $('cam').hidden = true; $('write').hidden = false; wake?.release(); }
