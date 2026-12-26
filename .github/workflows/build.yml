@@ -1,0 +1,39 @@
+name: Build iPhone app
+on:
+  push:
+    paths: ['ios/**', '.github/workflows/build.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build for iPhone
+        run: |
+          app=Payload/Eyeline.app; mkdir -p $app
+          xcrun -sdk iphoneos swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-ios17.0 ios/App.swift -o $app/Eyeline
+          cp ios/Info.plist $app/; plutil -convert binary1 $app/Info.plist
+          sips -z 180 180 icon.png --out $app/Icon60x60@3x.png
+          zip -qry Eyeline.ipa Payload
+      - name: Run in a simulated iPhone
+        run: |
+          app=sim/Eyeline.app; mkdir -p $app
+          xcrun -sdk iphonesimulator swiftc -swift-version 5 -parse-as-library -target arm64-apple-ios17.0-simulator ios/App.swift -o $app/Eyeline
+          cp ios/Info.plist $app/; plutil -replace CFBundleSupportedPlatforms -json '["iPhoneSimulator"]' $app/Info.plist
+          codesign -s - $app
+          id=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][-1].udid')
+          xcrun simctl bootstatus $id -b
+          xcrun simctl install $id $app
+          xcrun simctl launch $id app.eyeline.prompter --play
+          sleep 6; xcrun simctl io $id screenshot countdown.png
+          sleep 12; xcrun simctl io $id screenshot scrolling.png
+          xcrun simctl spawn $id launchctl list | grep app.eyeline.prompter
+      - name: Publish the install file
+        run: |
+          gh release view test-build >/dev/null 2>&1 || gh release create test-build --prerelease --title "Test build" --notes "Unsigned test build of the Eyeline iPhone app."
+          gh release upload test-build Eyeline.ipa countdown.png scrolling.png --clobber
